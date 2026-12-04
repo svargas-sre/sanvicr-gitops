@@ -4,3 +4,4 @@ kind: Kustomization
 resources:
   - storage-class.yaml
   - alloy.yaml
+  - ingest-private.yaml

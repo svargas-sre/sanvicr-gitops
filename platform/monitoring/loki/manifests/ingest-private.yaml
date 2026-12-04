@@ -1,0 +1,139 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: loki-ingest-proxy
+  namespace: monitoring
+data:
+  default.conf: |
+    server {
+      listen 8080 default_server;
+      server_name loki-ingest.int.sanvicr.com;
+      client_max_body_size 2m;
+
+      if ($host != "loki-ingest.int.sanvicr.com") { return 404; }
+
+      location = /loki/api/v1/push {
+        if ($request_uri != "/loki/api/v1/push") { return 404; }
+        if ($request_method != POST) { return 405; }
+        if ($http_x_forwarded_proto != https) { return 403; }
+
+        auth_basic "Loki ingest";
+        auth_basic_user_file /etc/loki-ingest-auth/htpasswd;
+        proxy_http_version 1.1;
+        proxy_set_header Authorization "";
+        proxy_pass http://loki:3100/loki/api/v1/push;
+      }
+
+      location / { return 404; }
+    }
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: loki-ingest-proxy
+  namespace: monitoring
+spec:
+  # Enable a replica after the private frontend and required Secrets are confirmed.
+  replicas: 0
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: loki-ingest-proxy
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: loki-ingest-proxy
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 101
+        runAsGroup: 101
+        fsGroup: 101
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: nginx
+          image: docker.io/nginxinc/nginx-unprivileged:1.30.1-alpine-perl@sha256:19d08be1ff3f180d49205946ef8638bc0582c09e3147d8a493b861217369c1f0
+          command: ["nginx", "-g", "daemon off;"]
+          ports:
+            - name: http
+              containerPort: 8080
+          readinessProbe:
+            tcpSocket:
+              port: http
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          volumeMounts:
+            - name: config
+              mountPath: /etc/nginx/conf.d
+              readOnly: true
+            - name: auth
+              mountPath: /etc/loki-ingest-auth
+              readOnly: true
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: config
+          configMap:
+            name: loki-ingest-proxy
+        - name: auth
+          secret:
+            secretName: loki-ingest-auth
+            defaultMode: 0440
+            items:
+              - key: htpasswd
+                path: htpasswd
+        - name: tmp
+          emptyDir: {}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: loki-ingest-proxy
+  namespace: monitoring
+spec:
+  type: ClusterIP
+  selector:
+    app.kubernetes.io/name: loki-ingest-proxy
+  ports:
+    - name: http
+      port: 8080
+      targetPort: http
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: loki-ingest-proxy
+  namespace: monitoring
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: loki-ingest-proxy
+  policyTypes: [Ingress]
+  ingress: []
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: loki-ingest
+  namespace: monitoring
+spec:
+  # Reserve this name as a placeholder. Assign only the verified private class.
+  ingressClassName: replace-with-verified-private-class
+  tls:
+    - hosts: [loki-ingest.int.sanvicr.com]
+      secretName: loki-ingest-tls
+  rules:
+    - host: loki-ingest.int.sanvicr.com
+      http:
+        paths:
+          - path: /loki/api/v1/push
+            pathType: Exact
+            backend:
+              service:
+                name: loki-ingest-proxy
+                port:
+                  name: http
