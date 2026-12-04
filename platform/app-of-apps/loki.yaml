@@ -21,7 +21,7 @@ spec:
   destination:
     server: https://kubernetes.default.svc
     namespace: monitoring
-  # Initial sync is manual after the Longhorn preflight.
   syncPolicy:
+    automated: {}
     syncOptions:
       - FailOnSharedResource=true

@@ -20,7 +20,7 @@ La única diferencia esperada es `spec.replicas: 1` a `0`. Ambos estados conserv
 
 ## Pausa después de la aprobación
 
-1. Confirmar que la Application hija `loki` está en modo manual y sin sync en curso. Mantenerla en Git durante la pausa. Un sync restauraría el estado normal. El padre tiene auto-prune y quitar la Application de Git podría provocar su borrado.
+1. Quitar temporalmente `spec.syncPolicy.automated` de la Application hija `loki` en Git. Esperar a que Argo CD aplique el cambio y confirmar que el auto-sync está deshabilitado y que no hay sync en curso. Mantener la Application en Git durante la pausa. Un sync restauraría el estado normal. El padre tiene auto-prune y quitar la Application de Git podría provocar su borrado.
 2. Registrar el UID del StatefulSet, el UID y PV de `storage-loki-0`, y confirmar que el PVC está `Bound` y ambas políticas son `Retain`.
 3. Detener el Deployment `loki-argocd-collector` y aplicar el parche JSON `stop.json` al StatefulSet existente. Verificar que `loki-0` se detiene y que ambos UID y el PV se conservan, con el PVC aún `Bound`.
-4. Para reanudar, sincronizar la Application aprobada y comprobar que el pod vuelve con el mismo PVC.
+4. Para reanudar, restaurar `spec.syncPolicy.automated: {}` en Git. Confirmar que Argo CD reconcilia el estado normal y que el pod vuelve con el mismo PVC. Si Argo CD ya sincronizó esa revisión y no vuelve a intentarlo, ejecutar un sync manual aprobado.
