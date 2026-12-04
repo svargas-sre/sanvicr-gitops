@@ -1,0 +1,27 @@
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: loki
+  namespace: argocd
+  annotations:
+    argocd.argoproj.io/sync-options: Prune=false,Delete=false
+spec:
+  project: default
+  sources:
+    - repoURL: https://grafana-community.github.io/helm-charts
+      chart: loki
+      targetRevision: 12.0.0
+      helm:
+        valueFiles:
+          - $values/platform/monitoring/loki/values.yaml
+    - repoURL: https://github.com/svargas-sre/sanvicr-gitops.git
+      targetRevision: main
+      ref: values
+      path: platform/monitoring/loki/manifests
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: monitoring
+  # Initial sync is manual after the Longhorn preflight.
+  syncPolicy:
+    syncOptions:
+      - FailOnSharedResource=true

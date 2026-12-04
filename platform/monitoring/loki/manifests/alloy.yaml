@@ -1,0 +1,174 @@
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: loki-argocd-collector
+  namespace: monitoring
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: loki-argocd-collector
+  namespace: argocd
+rules:
+  - apiGroups: [""]
+    resources: [pods]
+    verbs: [get, list, watch]
+  - apiGroups: [""]
+    resources: [pods/log]
+    verbs: [get]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: loki-argocd-collector
+  namespace: argocd
+subjects:
+  - kind: ServiceAccount
+    name: loki-argocd-collector
+    namespace: monitoring
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: loki-argocd-collector
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: loki-argocd-collector
+  namespace: monitoring
+data:
+  config.alloy: |
+    discovery.kubernetes "argocd" {
+      role = "pod"
+
+      namespaces {
+        names = ["argocd"]
+      }
+
+      selectors {
+        role  = "pod"
+        label = "app.kubernetes.io/name in (argocd-application-controller,argocd-repo-server)"
+      }
+    }
+
+    discovery.relabel "argocd" {
+      targets = discovery.kubernetes.argocd.targets
+
+      rule {
+        source_labels = ["__meta_kubernetes_pod_container_name"]
+        regex         = "(argocd-)?(application-controller|repo-server)"
+        action        = "keep"
+      }
+
+      rule {
+        source_labels = ["__meta_kubernetes_namespace"]
+        target_label  = "namespace"
+      }
+
+      rule {
+        source_labels = ["__meta_kubernetes_pod_name"]
+        target_label  = "pod"
+      }
+
+      rule {
+        source_labels = ["__meta_kubernetes_pod_container_name"]
+        target_label  = "container"
+      }
+    }
+
+    loki.source.kubernetes "argocd" {
+      targets    = discovery.relabel.argocd.output
+      forward_to = [loki.process.argocd.receiver]
+    }
+
+    loki.process "argocd" {
+      stage.logfmt {
+        mapping = { "level" = "level" }
+      }
+
+      stage.json {
+        expressions = { "json_level" = "level" }
+      }
+
+      stage.drop {
+        source     = "level"
+        expression = "(?i)^debug$"
+      }
+
+      stage.drop {
+        source     = "json_level"
+        expression = "(?i)^debug$"
+      }
+
+      forward_to = [loki.write.pilot.receiver]
+    }
+
+    loki.write "pilot" {
+      endpoint {
+        url = "http://loki.monitoring.svc.cluster.local:3100/loki/api/v1/push"
+      }
+    }
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: loki-argocd-collector
+  namespace: monitoring
+  annotations:
+    argocd.argoproj.io/sync-wave: "1"
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: loki-argocd-collector
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: loki-argocd-collector
+    spec:
+      serviceAccountName: loki-argocd-collector
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 473
+        runAsGroup: 473
+        fsGroup: 473
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: alloy
+          image: docker.io/grafana/alloy:v1.16.1
+          args:
+            - run
+            - --storage.path=/var/lib/alloy
+            - --disable-reporting=true
+            - --server.http.listen-addr=0.0.0.0:12345
+            - /etc/alloy/config.alloy
+          readinessProbe:
+            httpGet:
+              path: /-/ready
+              port: 12345
+          resources:
+            requests:
+              cpu: 50m
+              memory: 64Mi
+            limits:
+              memory: 256Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          volumeMounts:
+            - name: config
+              mountPath: /etc/alloy
+              readOnly: true
+            - name: data
+              mountPath: /var/lib/alloy
+      volumes:
+        - name: config
+          configMap:
+            name: loki-argocd-collector
+        - name: data
+          emptyDir: {}
