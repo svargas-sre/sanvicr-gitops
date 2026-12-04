@@ -122,8 +122,7 @@ metadata:
   namespace: monitoring
 spec:
   # Private frontend and internal DNS target: 172.20.50.101.
-  # Set the IngressClass served by that frontend once confirmed.
-  ingressClassName: replace-with-verified-private-class
+  ingressClassName: nginx
   tls:
     - hosts: [loki-ingest.int.sanvicr.com]
       secretName: loki-ingest-tls
