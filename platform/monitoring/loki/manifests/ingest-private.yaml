@@ -121,7 +121,8 @@ metadata:
   name: loki-ingest
   namespace: monitoring
 spec:
-  # Reserve this name as a placeholder. Assign only the verified private class.
+  # Private frontend and internal DNS target: 172.20.50.101.
+  # Set the IngressClass served by that frontend once confirmed.
   ingressClassName: replace-with-verified-private-class
   tls:
     - hosts: [loki-ingest.int.sanvicr.com]
