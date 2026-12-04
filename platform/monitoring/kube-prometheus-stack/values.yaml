@@ -4,6 +4,14 @@ kube-prometheus-stack:
     adminPassword: "admin" # temporal
     envFromSecret: grafana-authentik
 
+    additionalDataSources:
+      - name: Loki
+        uid: loki
+        type: loki
+        access: proxy
+        url: http://loki.monitoring.svc.cluster.local:3100
+        editable: false
+
     grafana.ini:
       server:
         root_url: "https://grafana.sanvicr.com"

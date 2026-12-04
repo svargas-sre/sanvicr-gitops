@@ -1,0 +1,42 @@
+[
+  {
+    "op": "test",
+    "path": "/metadata/name",
+    "value": "loki"
+  },
+  {
+    "op": "test",
+    "path": "/metadata/namespace",
+    "value": "monitoring"
+  },
+  {
+    "op": "test",
+    "path": "/spec/replicas",
+    "value": 1
+  },
+  {
+    "op": "test",
+    "path": "/spec/persistentVolumeClaimRetentionPolicy/whenScaled",
+    "value": "Retain"
+  },
+  {
+    "op": "test",
+    "path": "/spec/persistentVolumeClaimRetentionPolicy/whenDeleted",
+    "value": "Retain"
+  },
+  {
+    "op": "test",
+    "path": "/spec/volumeClaimTemplates/0/metadata/name",
+    "value": "storage"
+  },
+  {
+    "op": "test",
+    "path": "/spec/volumeClaimTemplates/0/spec/resources/requests/storage",
+    "value": "10Gi"
+  },
+  {
+    "op": "replace",
+    "path": "/spec/replicas",
+    "value": 0
+  }
+]
