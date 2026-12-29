@@ -5,3 +5,4 @@ resources:
   - cronjob.yaml
   - actual-test.yaml
   - sandbox-import.yaml
+  - sandbox-import-02.yaml
