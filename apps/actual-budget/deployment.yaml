@@ -22,7 +22,7 @@ spec:
           type: RuntimeDefault
       containers:
         - name: actual-budget
-          image: actualbudget/actual-server:26.7.0
+          image: actualbudget/actual-server:26.12.0
           imagePullPolicy: IfNotPresent
           env:
             - name: ACTUAL_DATA_DIR
