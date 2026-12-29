@@ -3,3 +3,4 @@ kind: Kustomization
 namespace: sanvicr-finance
 resources:
   - cronjob.yaml
+  - actual-test.yaml
