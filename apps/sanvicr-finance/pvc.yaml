@@ -1,0 +1,16 @@
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: finance-data
+  namespace: sanvicr-finance
+  labels:
+    app.kubernetes.io/name: sanvicr-finance
+    app.kubernetes.io/component: ledger
+spec:
+  storageClassName: longhorn
+  accessModes:
+    - ReadWriteOnce
+  volumeMode: Filesystem
+  resources:
+    requests:
+      storage: 1Gi
