@@ -1,0 +1,77 @@
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: finance-ledger-verify-01
+  annotations:
+    argocd.argoproj.io/sync-wave: "2"
+spec:
+  backoffLimit: 0
+  activeDeadlineSeconds: 300
+  template:
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      restartPolicy: Never
+      nodeSelector:
+        kubernetes.io/os: linux
+        kubernetes.io/arch: amd64
+      imagePullSecrets:
+        - name: finance-registry
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: ledger
+          image: sevargas07/sanvicr-finance@sha256:e05189bd3f7ab58be8bcdc5bc5b40d4ad8ae4ce18ddaa3cb1d6fedde9144d80e
+          imagePullPolicy: IfNotPresent
+          workingDir: /app
+          command: ["node", "--input-type=module", "-e"]
+          args:
+            - |-
+              import { DatabaseSync } from 'node:sqlite';
+              import { mkdirSync,chmodSync,lstatSync,openSync,closeSync } from 'node:fs';
+              import assert from 'node:assert/strict';
+              process.umask(0o077);
+              const dir='/data/private';
+              const ledger=dir+'/finance.sqlite', probe=dir+'/probe-01.sqlite';
+              function check(path,mode) {
+                const st=lstatSync(path);
+                assert.equal(st.uid,1000);
+                assert.equal(st.mode & 0o7777,mode);
+                assert.ok(mode===0o700 ? st.isDirectory() : st.isFile() && st.nlink===1);
+              }
+              check(dir,0o700);
+              for (const path of [ledger,probe]) {
+                check(path,0o600);
+                const db=new DatabaseSync(path,{readOnly:true});
+                try {
+                  db.exec('PRAGMA trusted_schema=OFF; PRAGMA query_only=ON');
+                  assert.equal(db.prepare('PRAGMA user_version').get().user_version,1);
+                  assert.deepEqual(db.prepare('PRAGMA integrity_check').all().map(r=>r.integrity_check),['ok']);
+                  assert.equal(db.prepare('PRAGMA foreign_key_check').all().length,0);
+                  const tables=db.prepare("SELECT name FROM sqlite_schema WHERE type='table' ORDER BY name").all();
+                  assert.deepEqual(tables.map(r=>r.name),['executions','messages','operation_events','purchases']);
+                  const n=db.prepare("SELECT count(*) n FROM executions WHERE id=1 AND scope='08f98b8b-5bc7-44f8-8731-dc009e4192d9' AND status='success'").get().n;
+                  assert.equal(n,path===probe?1:0);
+                } finally { db.close(); }
+              }
+              console.log('LEDGER_VERIFY_OK');
+          resources:
+            requests: {cpu: 50m, memory: 64Mi}
+            limits: {cpu: 500m, memory: 256Mi}
+          securityContext:
+            readOnlyRootFilesystem: true
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+          volumeMounts:
+            - name: data
+              mountPath: /data
+              readOnly: true
+      volumes:
+        - name: data
+          persistentVolumeClaim:
+            claimName: finance-data

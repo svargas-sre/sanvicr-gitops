@@ -1,0 +1,84 @@
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: finance-ledger-init-01
+  annotations:
+    argocd.argoproj.io/sync-wave: "1"
+spec:
+  backoffLimit: 0
+  activeDeadlineSeconds: 300
+  template:
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      restartPolicy: Never
+      nodeSelector:
+        kubernetes.io/os: linux
+        kubernetes.io/arch: amd64
+      imagePullSecrets:
+        - name: finance-registry
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        fsGroup: 1000
+        fsGroupChangePolicy: OnRootMismatch
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: ledger
+          image: sevargas07/sanvicr-finance@sha256:e05189bd3f7ab58be8bcdc5bc5b40d4ad8ae4ce18ddaa3cb1d6fedde9144d80e
+          imagePullPolicy: IfNotPresent
+          workingDir: /app
+          command: ["node", "--input-type=module", "-e"]
+          args:
+            - |-
+              import { DatabaseSync } from 'node:sqlite';
+              import { mkdirSync,chmodSync,lstatSync,openSync,closeSync } from 'node:fs';
+              import assert from 'node:assert/strict';
+              process.umask(0o077);
+              const dir='/data/private';
+              const ledger=dir+'/finance.sqlite', probe=dir+'/probe-01.sqlite';
+              function check(path,mode) {
+                const st=lstatSync(path);
+                assert.equal(st.uid,1000);
+                assert.equal(st.mode & 0o7777,mode);
+                assert.ok(mode===0o700 ? st.isDirectory() : st.isFile() && st.nlink===1);
+              }
+              import { migrate } from './src/ledger.ts';
+              try { mkdirSync(dir,0o700); chmodSync(dir,0o700); }
+              catch (err) { if(err.code!=='EEXIST') throw err; }
+              check(dir,0o700);
+              for (const path of [ledger,probe]) {
+                assert.equal(lstatSync(path,{throwIfNoEntry:false}),undefined,`Already exists: ${path}`);
+              }
+              for (const path of [ledger,probe]) closeSync(openSync(path,'wx',0o600));
+              for (const path of [ledger,probe]) {
+                check(path,0o600);
+                const db=new DatabaseSync(path);
+                try {
+                  migrate(db);
+                  if(path===probe) {
+                    const result=db.prepare(`INSERT INTO executions(id,scope,status,finished_at)
+                      VALUES(1,?,'success',CURRENT_TIMESTAMP)`).run('08f98b8b-5bc7-44f8-8731-dc009e4192d9');
+                    assert.equal(result.changes,1);
+                  }
+                } finally { db.close(); }
+              }
+              console.log('LEDGER_INIT_OK');
+          resources:
+            requests: {cpu: 50m, memory: 64Mi}
+            limits: {cpu: 500m, memory: 256Mi}
+          securityContext:
+            readOnlyRootFilesystem: true
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+          volumeMounts:
+            - name: data
+              mountPath: /data
+              readOnly: false
+      volumes:
+        - name: data
+          persistentVolumeClaim:
+            claimName: finance-data
