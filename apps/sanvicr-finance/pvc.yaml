@@ -3,6 +3,8 @@ kind: PersistentVolumeClaim
 metadata:
   name: finance-data
   namespace: sanvicr-finance
+  annotations:
+    argocd.argoproj.io/sync-options: Delete=false
   labels:
     app.kubernetes.io/name: sanvicr-finance
     app.kubernetes.io/component: ledger

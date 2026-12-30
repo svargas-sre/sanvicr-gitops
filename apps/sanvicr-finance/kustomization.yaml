@@ -4,3 +4,5 @@ namespace: sanvicr-finance
 resources:
   - pvc.yaml
   - cronjob.yaml
+  - ledger-init.yaml
+  - ledger-verify.yaml
