@@ -1,0 +1,69 @@
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: finance-production-preflight-01
+spec:
+  backoffLimit: 0
+  activeDeadlineSeconds: 240
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: sanvicr-finance
+    spec:
+      restartPolicy: Never
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      nodeSelector:
+        kubernetes.io/arch: amd64
+        kubernetes.io/os: linux
+      imagePullSecrets:
+        - name: finance-registry
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        fsGroup: 1000
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: preflight
+          image: sevargas07/sanvicr-finance@sha256:e7ff20c8c62310e4152576795a8d88ddec8a06525b22d062128e9447769bfa85
+          imagePullPolicy: IfNotPresent
+          args: ["src/preflight.mjs", "--dry-run"]
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          resources:
+            requests: {cpu: 100m, memory: 256Mi}
+            limits: {cpu: "1", memory: 768Mi}
+          env:
+            - name: FINANCE_BATCH_LIMIT
+              value: "10"
+            - name: FINANCE_BUDGET_NAME
+              value: sha256:87801e2327202392c41ed55b17e8830599b0178ba787a1be3b44a35962d10bd0
+            - name: FINANCE_ACCOUNT_NAME
+              value: sha256:ccab51666e32ead9919ce9a95a5e87403db9e0a9aa716ac26b31d838e7e1221b
+          volumeMounts:
+            - {name: imap, mountPath: /run/finance, readOnly: true}
+            - {name: actual, mountPath: /run/actual, readOnly: true}
+            - {name: scratch, mountPath: /tmp}
+      volumes:
+        - name: scratch
+          emptyDir: {medium: Memory, sizeLimit: 256Mi}
+        - name: imap
+          secret:
+            secretName: finance-imap
+            defaultMode: 288
+            items:
+              - {key: password, path: password}
+              - {key: suffix, path: suffix}
+              - {key: ca.pem, path: ca.pem}
+        - name: actual
+          secret:
+            secretName: finance-actual
+            defaultMode: 288
+            items:
+              - {key: api-key, path: api-key}
+              - {key: sync-id, path: sync-id}
