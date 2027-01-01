@@ -9,3 +9,4 @@ resources:
   - preflight.yaml
   - pin.yaml
   - import-once.yaml
+  - replay.yaml
