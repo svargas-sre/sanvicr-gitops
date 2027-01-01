@@ -1,7 +1,7 @@
 apiVersion: batch/v1
 kind: Job
 metadata:
-  name: finance-production-preflight-03
+  name: finance-production-preflight-04
 spec:
   backoffLimit: 0
   activeDeadlineSeconds: 240
@@ -42,7 +42,7 @@ spec:
             - name: FINANCE_BATCH_LIMIT
               value: "10"
             - name: FINANCE_BUDGET_NAME
-              value: sha256:87801e2327202392c41ed55b17e8830599b0178ba787a1be3b44a35962d10bd0
+              value: sha256:501d148c8d0bd9d5f3bbd804023f44f66eea3e9df4af75ab2c5bd90ba8e6e76f
             - name: FINANCE_ACCOUNT_NAME
               value: sha256:ccab51666e32ead9919ce9a95a5e87403db9e0a9aa716ac26b31d838e7e1221b
           volumeMounts:
