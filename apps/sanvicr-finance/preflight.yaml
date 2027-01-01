@@ -1,7 +1,7 @@
 apiVersion: batch/v1
 kind: Job
 metadata:
-  name: finance-production-preflight-01
+  name: finance-production-preflight-02
 spec:
   backoffLimit: 0
   activeDeadlineSeconds: 240
@@ -27,7 +27,7 @@ spec:
           type: RuntimeDefault
       containers:
         - name: preflight
-          image: sevargas07/sanvicr-finance@sha256:e7ff20c8c62310e4152576795a8d88ddec8a06525b22d062128e9447769bfa85
+          image: sevargas07/sanvicr-finance@sha256:3a36a279880cdd1e209c72197d71a91d1f5396b07d696b7cd4a2bbfc5488aefe
           imagePullPolicy: IfNotPresent
           args: ["src/preflight.mjs", "--dry-run"]
           securityContext:
