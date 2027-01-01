@@ -7,3 +7,4 @@ resources:
   - ledger-init.yaml
   - ledger-verify.yaml
   - preflight.yaml
+  - pin.yaml
