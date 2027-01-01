@@ -1,20 +1,18 @@
 apiVersion: batch/v1
 kind: CronJob
 metadata:
-  name: finance-preview
+  name: finance-collector
 spec:
-  # Manual only: create a Job from this suspended template. Do not resume.
-  schedule: "0 0 1 1 *"
-  suspend: true
-  startingDeadlineSeconds: 60
+  schedule: "*/5 * * * *"
+  suspend: false
   concurrencyPolicy: Forbid
-  successfulJobsHistoryLimit: 1
-  failedJobsHistoryLimit: 1
+  startingDeadlineSeconds: 90
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 3
   jobTemplate:
     spec:
       backoffLimit: 0
-      activeDeadlineSeconds: 180
-      ttlSecondsAfterFinished: 900
+      activeDeadlineSeconds: 1200
       template:
         metadata:
           labels:
@@ -32,46 +30,95 @@ spec:
             runAsNonRoot: true
             runAsUser: 1000
             runAsGroup: 1000
-            fsGroup: 1000
             seccompProfile:
               type: RuntimeDefault
           containers:
-            - name: preview
-              image: sevargas07/sanvicr-finance@sha256:390e172e713c6937d805cf2d9abd450702e447f3b050c1ef93d0f8636571dc99
+            - name: importer
+              image: sevargas07/sanvicr-finance@sha256:3a36a279880cdd1e209c72197d71a91d1f5396b07d696b7cd4a2bbfc5488aefe
               imagePullPolicy: IfNotPresent
-              args: ["src/imap-preview.ts"]
+              command: ["node", "--input-type=module", "-e"]
+              args:
+                - |-
+                  import {spawnSync} from 'node:child_process';
+                  import {lstatSync,writeFileSync} from 'node:fs';
+                  import {DatabaseSync} from 'node:sqlite';
+                  import assert from 'node:assert/strict';
+                  process.umask(0o077);
+                  const file='/data/private/finance.sqlite';
+                  let stage='ledger';
+                  const output={};
+                  function inspect() {
+                    const stat=lstatSync(file);
+                    assert(stat.isFile() && stat.nlink===1 && stat.uid===process.getuid() && !(stat.mode&0o077));
+                    const db=new DatabaseSync(file,{readOnly:true});
+                    try {
+                      const counts=db.prepare(`SELECT (SELECT count(*) FROM purchases WHERE state='pending') pending,
+                        (SELECT count(*) FROM purchases WHERE state='confirmed') confirmed,
+                        (SELECT count(*) FROM messages) messages`).get();
+                      Object.assign(output,counts);
+                      assert(counts.confirmed>0 && counts.messages>=counts.confirmed && counts.pending===0);
+                    } finally {db.close();}
+                  }
+                  try {
+                    inspect();
+                    stage='collector';
+                    const child=spawnSync(process.execPath,['src/collector.mjs','--walmart-production'],{
+                      stdio:['ignore','pipe','ignore'],encoding:'utf8',maxBuffer:4096,timeout:930000,killSignal:'SIGKILL'
+                    });
+                    const data=JSON.parse(child.stdout);
+                    if(child.status!==0 || data.status!=='success') {
+                      if(['config','imap-config','actual-config','batch'].includes(data.stage)) stage=data.stage;
+                      throw new Error();
+                    }
+                    stage='verify';
+                    for(const key of ['matched','skipped','imported','duplicates','review','remaining','recovered']) {
+                      assert(Number.isSafeInteger(data[key]) && data[key]>=0);output[key]=data[key];
+                    }
+                    inspect();stage='success';
+                  } catch {process.exitCode=3;try {inspect();} catch {}}
+                  const line=JSON.stringify({stage,...output});
+                  writeFileSync('/dev/termination-log',line);console.log(line);
               securityContext:
                 allowPrivilegeEscalation: false
                 readOnlyRootFilesystem: true
                 capabilities:
                   drop: ["ALL"]
               resources:
-                requests:
-                  cpu: 50m
-                  memory: 64Mi
-                limits:
-                  cpu: 500m
-                  memory: 256Mi
+                requests: {cpu: 100m, memory: 256Mi}
+                limits: {cpu: "1", memory: 768Mi}
               env:
-                - name: IMAP_PASSWORD_FILE
-                  value: /run/finance/password
-                - name: CARD_SUFFIX_FILE
-                  value: /run/finance/suffix
-                - name: IMAP_CA_FILE
-                  value: /run/finance/ca.pem
+                - name: FINANCE_ALLOW_WRITES
+                  value: "true"
+                - name: FINANCE_CURRENCY
+                  value: CRC
+                - name: FINANCE_BATCH_LIMIT
+                  value: "10"
+                - name: FINANCE_BUDGET_NAME
+                  value: sha256:501d148c8d0bd9d5f3bbd804023f44f66eea3e9df4af75ab2c5bd90ba8e6e76f
+                - name: FINANCE_ACCOUNT_NAME
+                  value: sha256:ccab51666e32ead9919ce9a95a5e87403db9e0a9aa716ac26b31d838e7e1221b
               volumeMounts:
-                - name: configuration
-                  mountPath: /run/finance
-                  readOnly: true
+                - {name: ledger, mountPath: /data/private, subPath: private}
+                - {name: imap, mountPath: /run/finance, readOnly: true}
+                - {name: actual, mountPath: /run/actual, readOnly: true}
+                - {name: scratch, mountPath: /tmp}
           volumes:
-            - name: configuration
+            - name: ledger
+              persistentVolumeClaim: {claimName: finance-data}
+            - name: scratch
+              emptyDir: {medium: Memory, sizeLimit: 256Mi}
+            - name: imap
               secret:
                 secretName: finance-imap
-                defaultMode: 288 # 0440
+                defaultMode: 292
                 items:
-                  - key: password
-                    path: password
-                  - key: suffix
-                    path: suffix
-                  - key: ca.pem
-                    path: ca.pem
+                  - {key: password, path: password}
+                  - {key: suffix, path: suffix}
+                  - {key: ca.pem, path: ca.pem}
+            - name: actual
+              secret:
+                secretName: finance-actual
+                defaultMode: 292
+                items:
+                  - {key: api-key, path: api-key}
+                  - {key: sync-id, path: sync-id}
