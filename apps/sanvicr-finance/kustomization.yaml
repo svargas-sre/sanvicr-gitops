@@ -8,3 +8,4 @@ resources:
   - ledger-verify.yaml
   - preflight.yaml
   - pin.yaml
+  - import-once.yaml
