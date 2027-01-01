@@ -6,3 +6,4 @@ resources:
   - cronjob.yaml
   - ledger-init.yaml
   - ledger-verify.yaml
+  - preflight.yaml
