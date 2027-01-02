@@ -1,7 +1,7 @@
 apiVersion: batch/v1
 kind: Job
 metadata:
-  name: finance-reconcile-02
+  name: finance-reconcile-03
 spec:
   backoffLimit: 0
   activeDeadlineSeconds: 240
@@ -34,7 +34,8 @@ spec:
               import {spawnSync} from 'node:child_process';
               import {writeFileSync} from 'node:fs';
               const worker=`
-              import {readFileSync,writeSync,mkdtempSync} from 'node:fs';
+              import {readFileSync,writeSync,mkdtempSync,writeFileSync} from 'node:fs';
+              import {createHash} from 'node:crypto';
               import {DatabaseSync} from 'node:sqlite';
               import {matchesName} from './src/wallet.ts';
               import api from '@actual-app/api';
@@ -58,6 +59,10 @@ spec:
                   const target=accounts.filter(a=>matchesName(a.name,process.env.FINANCE_ACCOUNT_NAME));out.target=target.length;
                   if(target.length!==1)throw Error();out.closed=Number(!!target[0].closed);out.offbudget=Number(!!target[0].offbudget);
                   stage='transactions';const rows=await api.getTransactions(target[0].id);out.rows=rows.length;out.matched=new Set(rows.filter(x=>ids.has(x.imported_id)).map(x=>x.imported_id)).size;
+                  stage='destination';
+                  if(!target[0].id||out.accounts!==1||out.remote!==1||out.closed||out.offbudget||out.rows||out.pending||!out.confirmed)throw Error();
+                  const pin=createHash('sha256').update(JSON.stringify([id,target[0].id])).digest('hex');
+                  writeFileSync('/data/private/recovery-01.target',pin,{flag:'wx',mode:0o600});
                   stage='verified';
                 } finally {await api.shutdown();}
               } catch {process.exitCode=3;}
@@ -82,12 +87,12 @@ spec:
             - name: FINANCE_ACCOUNT_NAME
               value: sha256:ccab51666e32ead9919ce9a95a5e87403db9e0a9aa716ac26b31d838e7e1221b
           volumeMounts:
-            - {name: ledger, mountPath: /data/private, subPath: private, readOnly: true}
+            - {name: ledger, mountPath: /data/private, subPath: private}
             - {name: actual, mountPath: /run/actual, readOnly: true}
             - {name: scratch, mountPath: /tmp}
       volumes:
         - name: ledger
-          persistentVolumeClaim: {claimName: finance-data, readOnly: true}
+          persistentVolumeClaim: {claimName: finance-data}
         - name: scratch
           emptyDir: {medium: Memory, sizeLimit: 256Mi}
         - name: actual
