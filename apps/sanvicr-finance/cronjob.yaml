@@ -4,7 +4,7 @@ metadata:
   name: finance-collector
 spec:
   schedule: "*/5 * * * *"
-  suspend: false
+  suspend: true
   concurrencyPolicy: Forbid
   startingDeadlineSeconds: 90
   successfulJobsHistoryLimit: 3
