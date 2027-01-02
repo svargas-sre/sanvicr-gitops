@@ -4,3 +4,4 @@ namespace: sanvicr-finance
 resources:
   - pvc.yaml
   - cronjob.yaml
+  - reconcile.yaml

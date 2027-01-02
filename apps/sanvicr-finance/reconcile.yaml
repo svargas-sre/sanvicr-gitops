@@ -1,0 +1,99 @@
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: finance-reconcile-01
+spec:
+  backoffLimit: 0
+  activeDeadlineSeconds: 240
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: sanvicr-finance
+    spec:
+      restartPolicy: Never
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      nodeSelector:
+        kubernetes.io/arch: amd64
+        kubernetes.io/os: linux
+      imagePullSecrets:
+        - name: finance-registry
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: inspect
+          image: sevargas07/sanvicr-finance@sha256:3a36a279880cdd1e209c72197d71a91d1f5396b07d696b7cd4a2bbfc5488aefe
+          imagePullPolicy: IfNotPresent
+          command: ["node", "--input-type=module", "-e"]
+          args:
+            - |-
+              import {spawnSync} from 'node:child_process';
+              import {writeFileSync} from 'node:fs';
+              const worker=`
+              import {readFileSync,writeSync,mkdtempSync} from 'node:fs';
+              import {DatabaseSync} from 'node:sqlite';
+              import {matchesName} from './src/wallet.ts';
+              import api from '@actual-app/api';
+              process.umask(0o077);
+              let stage='ledger';const out={};
+              try {
+                const db=new DatabaseSync('/data/private/finance.sqlite',{readOnly:true});
+                const ids=new Set(db.prepare("SELECT fingerprint FROM purchases WHERE state='confirmed'").all().map(x=>x.fingerprint));out.confirmed=ids.size;
+                out.pending=db.prepare("SELECT COUNT(*) n FROM purchases WHERE state='pending'").get().n;
+                for(const k of ['fetch_error','mailbox_error','lookup_error','write_error','verify_error']) out[k]=db.prepare('SELECT count(*) n FROM operation_events WHERE kind=?').get(k).n;
+                db.close();
+                stage='init';const get=k=>readFileSync('/run/actual/'+k,'utf8').trim();const id=get('sync-id');
+                await api.init({dataDir:mkdtempSync('/tmp/inspect-'),serverURL:'https://budget.sanvicr.com',sessionToken:get('api-key')});
+                try {
+                  stage='list';const list=(await api.getBudgets()).filter(f=>f.state==='remote');
+                  const same=list.filter(f=>f.groupId===id);out.remote=list.length;out.syncMatches=same.length;
+                  out.named=list.filter(f=>matchesName(f.name,process.env.FINANCE_BUDGET_NAME)).length;
+                  stage='identity';if(!id||same.length!==1||!matchesName(same[0].name,process.env.FINANCE_BUDGET_NAME)||same[0].encryptKeyId)throw Error();
+                  stage='download';await api.downloadBudget(id);
+                  stage='accounts';const accounts=await api.getAccounts();out.accounts=accounts.length;
+                  const target=accounts.filter(a=>matchesName(a.name,process.env.FINANCE_ACCOUNT_NAME));out.target=target.length;
+                  if(target.length!==1)throw Error();out.closed=Number(!!target[0].closed);out.offbudget=Number(!!target[0].offbudget);
+                  stage='transactions';const rows=await api.getTransactions(target[0].id);out.rows=rows.length;out.matched=new Set(rows.filter(x=>ids.has(x.imported_id)).map(x=>x.imported_id)).size;
+                  stage='verified';
+                } finally {await api.shutdown();}
+              } catch {process.exitCode=3;}
+              writeSync(3,JSON.stringify({stage,...out}));`;
+              const r=spawnSync(process.execPath,['--input-type=module','-e',worker],{stdio:['ignore','ignore','ignore','pipe'],timeout:160000,maxBuffer:4096});
+              writeFileSync('/dev/termination-log',r.output?.[3]?.length?r.output[3]:'{"stage":"worker"}');process.exitCode=r.status===0?0:3;
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          resources:
+            requests: {cpu: 100m, memory: 256Mi}
+            limits: {cpu: "1", memory: 768Mi}
+          env:
+            - name: FINANCE_CURRENCY
+              value: CRC
+            - name: FINANCE_BATCH_LIMIT
+              value: "10"
+            - name: FINANCE_BUDGET_NAME
+              value: sha256:501d148c8d0bd9d5f3bbd804023f44f66eea3e9df4af75ab2c5bd90ba8e6e76f
+            - name: FINANCE_ACCOUNT_NAME
+              value: sha256:ccab51666e32ead9919ce9a95a5e87403db9e0a9aa716ac26b31d838e7e1221b
+          volumeMounts:
+            - {name: ledger, mountPath: /data/private, subPath: private, readOnly: true}
+            - {name: actual, mountPath: /run/actual, readOnly: true}
+            - {name: scratch, mountPath: /tmp}
+      volumes:
+        - name: ledger
+          persistentVolumeClaim: {claimName: finance-data, readOnly: true}
+        - name: scratch
+          emptyDir: {medium: Memory, sizeLimit: 256Mi}
+        - name: actual
+          secret:
+            secretName: finance-actual
+            defaultMode: 292
+            items:
+              - {key: api-key, path: api-key}
+              - {key: sync-id, path: sync-id}
